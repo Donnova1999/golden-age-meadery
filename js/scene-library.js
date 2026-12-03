@@ -25,6 +25,8 @@
       fire: { x: 1279.6, y: 480.9, rx: 132.0, ry: 97.5 },
       // real fireplace flames (video) blended into the fire under the cauldron
       fireVid: { src: 'hf-loop.webm', x: 799.3, y: 327.6, w: 991.5, h: 557.7 },
+      // Safari / iPhone: the video is shown as itself, clipped to the fire by this mask (see setupVideo)
+      fireMask: { src: 'scene/al-coffee-firemask-d.png', x: 1114, y: 359, w: 262, h: 244 },
       wisps: { x0: 1147.6, x1: 1331.2, y: 125.1, w: 17.2, rate: 3, rise: 27.5 },
       steam: [{ x: 1239.4, y: 67.7, rx: 97.5, ry: 80.3 }],
       glows: [{ x: 1279.6, y: 475.1, r: 264.0, k: 0.07 }, { x: 1296.8, y: 532.5, r: 137.7, k: 0.1 }, { x: 60.8, y: 36.7, r: 137.7, k: 0.07 }],
@@ -41,6 +43,7 @@
       fire: { x: 1115, y: 655, rx: 115, ry: 85 },
       // real fireplace flames (video) blended into the fire under the cauldron
       fireVid: { src: 'hf-loop.webm', x: 696.5, y: 521.5, w: 864, h: 486 },
+      fireMask: { src: 'scene/al-coffee-firemask-m.png', x: 971, y: 548, w: 228, h: 214 },
       wisps: { x0: 1000, x1: 1160, y: 345, w: 15, rate: 3, rise: 24 },
       steam: [{ x: 1080, y: 295, rx: 85, ry: 70 }],
       glows: [{ x: 1115, y: 650, r: 230, k: 0.07 }, { x: 1130, y: 700, r: 120, k: 0.1 }, { x: 53, y: 268, r: 120, k: 0.07 }],
@@ -199,6 +202,14 @@ void main(){
       const reduced = !!ctx.reducedMotion;
       const fixedT = q.has('alT') ? parseFloat(q.get('alT')) : null; // test hook: render a fixed moment
 
+      // Client 3 Dec (iPhone 15, flames under the cauldron still wrong): Safari / iPhone / iPad don't reliably hand
+      // video frames to WebGL, so there the fire video is shown as itself (like the Hearth & Fire page): clipped
+      // to the fire by a mask image and screen-blended over the embers. Other browsers keep the WebGL path.
+      const uaS = navigator.userAgent || '';
+      const FIRE_DOM = q.has('fireDom') ? q.get('fireDom') !== '0'
+        : /iP(hone|ad|od)/.test(uaS) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+          || (/Safari\//.test(uaS) && !/Chrome|Chromium|CriOS|FxiOS|EdgiOS|Edg\/|OPR\/|Android/.test(uaS));
+
       const root = document.createElement('div');
       root.className = 'al-scene';
       root.style.cssText = 'position:absolute;inset:0;overflow:hidden;background:#0d0a07';
@@ -217,7 +228,7 @@ void main(){
 
       const gl = cv.getContext('webgl', { antialias: true, premultipliedAlpha: false, alpha: false, preserveDrawingBuffer: false });
       let alive = true, paused = false, raf = 0, t0 = performance.now(), tNow = 0, lastFrame = 0;
-      let mode = null, L = null, tex = null, texNF = null, texM = null, texV = null, vid = null, vidReady = false, vidTexFail = false, vidLive = false, vidLastT = -1, vidMoveAt = 0, texReady = false, imgCache = {};
+      let mode = null, L = null, tex = null, texNF = null, texM = null, texV = null, vid = null, vidReady = false, vidTexFail = false, vidLive = false, vidLastT = -1, vidMoveAt = 0, fireEl = null, vidDom = false, texReady = false, imgCache = {};
       let map = { s: 1, ox: 0, oy: 0 }, fw = 1, fh = 1, dpr = 1;
       let progBase, progPage, bufFull, pageBuf = {}, idxBuf, idxCount = 0;
       const R = rnd(7);
@@ -352,19 +363,39 @@ void main(){
       function setupVideo() {
         vidReady = false;
         if (vid) { try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (e) {} vid.remove(); vid = null; }
+        if (fireEl) { fireEl.remove(); fireEl = null; }
         if (!gl || reduced || !L.fireVid) return;
+        vidDom = FIRE_DOM && !!L.fireMask;
         vid = document.createElement('video');
         vid.muted = true; vid.loop = true; vid.playsInline = true; vid.preload = 'auto';
         // the scene also runs inside the Wix embed (another domain): WebGL may only read the video with CORS
-        vid.crossOrigin = 'anonymous'; vidTexFail = false;
+        if (!vidDom) vid.crossOrigin = 'anonymous';
+        vidTexFail = false;
         vid.setAttribute('muted', ''); vid.setAttribute('playsinline', ''); vid.setAttribute('aria-hidden', 'true');
         // sits behind the (opaque) WebGL canvas: never seen, but counts as on-screen so phones keep playing it
         vid.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none';
+        if (vidDom) {
+          const M = L.fireMask, V = L.fireVid, mk = ctx.img(M.src), pc = (a, b) => (a / b * 100).toFixed(3) + '%';
+          fireEl = document.createElement('div');
+          fireEl.style.cssText = 'position:absolute;overflow:hidden;pointer-events:none;mix-blend-mode:screen;opacity:0;transition:opacity .25s;' +
+            `-webkit-mask-image:url("${mk}");mask-image:url("${mk}");-webkit-mask-size:100% 100%;mask-size:100% 100%;` +
+            '-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat';
+          vid.style.cssText = `position:absolute;left:${pc(V.x - M.x, M.w)};top:${pc(V.y - M.y, M.h)};width:${pc(V.w, M.w)};height:${pc(V.h, M.h)};` +
+            'max-width:none;max-height:none;object-fit:fill;pointer-events:none';
+        }
         vid.src = ctx.media(GAM.loopVideoSrc(vid, L.fireVid.src));
         { const v = vid; GAM.keepLooping(v, () => v === vid && !paused && !document.hidden); }
         vid.addEventListener('loadeddata', () => { vidReady = true; if (!paused && !document.hidden) vid.play().catch(() => {}); });
         vid.addEventListener('playing', () => { vidReady = true; });
-        root.insertBefore(vid, cv);
+        if (vidDom) {
+          fireEl.appendChild(vid);
+          // the shader's warm tint (rgb × 1, .84, .6 × 1.06) as a multiply layer over the video
+          const tint = document.createElement('div');
+          tint.style.cssText = 'position:absolute;inset:0;pointer-events:none;background:rgb(255,227,162);mix-blend-mode:multiply';
+          fireEl.appendChild(tint);
+          root.insertBefore(fireEl, cv.nextSibling); placeFire();
+        }
+        else root.insertBefore(vid, cv);
         if (!texV) texV = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, texV);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
@@ -372,6 +403,14 @@ void main(){
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      }
+      function placeFire() {
+        if (!fireEl || !L.fireMask) return;
+        const M = L.fireMask, st = fireEl.style;
+        st.left = (map.ox + M.x * map.s).toFixed(2) + 'px'; st.top = (map.oy + M.y * map.s).toFixed(2) + 'px';
+        st.width = (M.w * map.s).toFixed(2) + 'px'; st.height = (M.h * map.s).toFixed(2) + 'px';
+        // as in the shader: a little soft (the photo's fireplace is out of focus); the tint layer warms it
+        if (vid) vid.style.filter = `blur(${Math.max(0.4, 1.1 * map.s).toFixed(2)}px)`;
       }
       function syncVid() {
         if (!vid) return;
@@ -384,7 +423,7 @@ void main(){
         if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
         const fW = Math.round(fw * Math.min(dpr, 1.5)), fH = Math.round(fh * Math.min(dpr, 1.5));
         if (fx.width !== fW || fx.height !== fH) { fx.width = fW; fx.height = fH; }
-        if (m !== mode) setMode(m); else { computeMap(); placeBottles(); }
+        if (m !== mode) setMode(m); else { computeMap(); placeBottles(); placeFire(); }
         if (gl) gl.viewport(0, 0, cv.width, cv.height);
         render(tNow);
       }
@@ -499,15 +538,20 @@ void main(){
         if (vOn) {
           gl.activeTexture(gl.TEXTURE3);
           gl.bindTexture(gl.TEXTURE_2D, texV);
-          // if a browser refuses the video frame, fall back to the photo's own fire (flowing), never bare embers
-          try { gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vid); }
-          catch (e) { vidTexFail = true; vOn = false; console.warn('[ancient-lore] fire video unavailable to WebGL', e); }
+          // Safari / iPhone path: nothing is uploaded, texV stays its black 1x1 start, so the shader leaves the
+          // embers as they are and the real video element on top (fireEl, screen blend) adds the flames.
+          // Other browsers: if one refuses the video frame, fall back to the photo's own fire (flowing), never bare embers
+          if (!vidDom) {
+            try { gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vid); }
+            catch (e) { vidTexFail = true; vOn = false; console.warn('[ancient-lore] fire video unavailable to WebGL', e); }
+          }
           if (!vOn) gl.activeTexture(gl.TEXTURE0);
           gl.uniform1i(U('uVid'), 3);
           const v = L.fireVid;
           gl.uniform4f(U('uVR'), v.x, v.y, v.w, v.h);
         }
         gl.uniform1f(U('uVOn'), vOn ? 1 : 0);
+        if (fireEl) { const o = vOn ? '1' : '0'; if (fireEl.style.opacity !== o) fireEl.style.opacity = o; }
         gl.activeTexture(gl.TEXTURE0);
         gl.uniform2f(U('uRes'), cv.width, cv.height);
         gl.uniform4f(U('uMap'), map.s * dpr, map.ox * dpr, map.oy * dpr, 0);
@@ -709,6 +753,7 @@ void main(){
           document.removeEventListener('visibilitychange', syncVid);
           ['pointerdown', 'touchend', 'click'].forEach((ev) => document.removeEventListener(ev, kickVid, { capture: true }));
           if (vid) { try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (e) {} vid = null; }
+          if (fireEl) { fireEl.remove(); fireEl = null; }
           timers.forEach(clearTimeout);
           if (gl) {
             try { [tex, texNF, texM, texV].forEach((t) => t && gl.deleteTexture(t)); } catch (e) {}
