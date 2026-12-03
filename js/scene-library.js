@@ -12,7 +12,8 @@
   /* ---------------- composition data (image pixel coordinates) ---------------- */
   const LAYOUT = {
     // client 26 Nov: Miki's new Ancient Lore picture (coffee beans, the three bottles, honeycomb, cauldron and fire).
-    // The bottles are in the photo itself. Candle flames sway and flicker over a flameless copy of the photo,
+    // The bottles are in the photo itself. Client 3 Dec: the AI-drawn bottles were replaced in the picture by
+    // Miki's real bottle photos (200 ml | Reserve | 750 ml, same spots and heights). Candle flames sway and flicker over a flameless copy of the photo,
     // the fireplace under the cauldron burns with the real fire video, steam drifts off the cauldron.
     // Desktop (client 26 Nov): edge to edge, full width like the previous scene; the photo's band from the
     // candle flame down to the bottle bases (y 236-1012 of the 1199x1312 picture). Phones: the whole picture.
@@ -216,7 +217,7 @@ void main(){
 
       const gl = cv.getContext('webgl', { antialias: true, premultipliedAlpha: false, alpha: false, preserveDrawingBuffer: false });
       let alive = true, paused = false, raf = 0, t0 = performance.now(), tNow = 0, lastFrame = 0;
-      let mode = null, L = null, tex = null, texNF = null, texM = null, texV = null, vid = null, vidReady = false, vidTexFail = false, texReady = false, imgCache = {};
+      let mode = null, L = null, tex = null, texNF = null, texM = null, texV = null, vid = null, vidReady = false, vidTexFail = false, vidLive = false, vidLastT = -1, vidMoveAt = 0, texReady = false, imgCache = {};
       let map = { s: 1, ox: 0, oy: 0 }, fw = 1, fh = 1, dpr = 1;
       let progBase, progPage, bufFull, pageBuf = {}, idxBuf, idxCount = 0;
       const R = rnd(7);
@@ -487,7 +488,14 @@ void main(){
         gl.uniform1i(U('uTex'), 0);
         gl.uniform1i(U('uNF'), 1);
         gl.uniform1i(U('uMsk'), 2);
-        let vOn = !!(vid && vidReady && L.fireVid && motion && !vidTexFail);
+        // client 3 Dec (iPhone): only use the video while it is really playing. A loaded but stopped video
+        // (Low Power Mode blocks autoplay) would freeze the flames; then the photo's own fire flows instead.
+        if (vid && vidReady) {
+          const ct = vid.currentTime, now = performance.now();
+          if (ct !== vidLastT) { vidLastT = ct; if (!vid.paused) vidMoveAt = now; }
+          vidLive = !vid.paused && now - vidMoveAt < 700;
+        } else vidLive = false;
+        let vOn = !!(vid && vidReady && vidLive && L.fireVid && motion && !vidTexFail);
         if (vOn) {
           gl.activeTexture(gl.TEXTURE3);
           gl.bindTexture(gl.TEXTURE_2D, texV);
@@ -681,6 +689,9 @@ void main(){
 
       ctx.onSound((ac, out) => GAM.fireAmbience(ac, out));
 
+      // iPhone: if autoplay was refused, the visitor's first tap (sound button, pause, anywhere) starts the fire video
+      const kickVid = () => { if (vid && vid.paused && !paused && !document.hidden) vid.play().catch(() => {}); };
+      ['pointerdown', 'touchend', 'click'].forEach((ev) => document.addEventListener(ev, kickVid, { passive: true, capture: true }));
       document.addEventListener('visibilitychange', syncVid);
       /* ---- start ---- */
       const ro = new ResizeObserver(() => resize());
@@ -696,6 +707,7 @@ void main(){
           cancelAnimationFrame(raf);
           ro.disconnect();
           document.removeEventListener('visibilitychange', syncVid);
+          ['pointerdown', 'touchend', 'click'].forEach((ev) => document.removeEventListener(ev, kickVid, { capture: true }));
           if (vid) { try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (e) {} vid = null; }
           timers.forEach(clearTimeout);
           if (gl) {

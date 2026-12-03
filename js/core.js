@@ -35,6 +35,7 @@
     enable() {
       if (!this.ensure()) return false;
       try { this.ac.resume(); } catch (e) {}
+      this.iosPlayback();
       this.enabled = true;
       this.out.gain.cancelScheduledValues(this.ac.currentTime);
       this.out.gain.setTargetAtTime(0.9, this.ac.currentTime, 0.4);
@@ -44,6 +45,7 @@
     },
     disable() {
       this.enabled = false;
+      try { if (this.unlockEl) this.unlockEl.pause(); } catch (e) {}
       if (this.ac) {
         this.out.gain.cancelScheduledValues(this.ac.currentTime);
         this.out.gain.setTargetAtTime(0, this.ac.currentTime, 0.12);
@@ -52,8 +54,30 @@
       try { localStorage.setItem('gam-sound', '0'); } catch (e) {}
     },
     toggle() { if (this.enabled) { this.disable(); return false; } return this.enable(); },
+    /* Client 3 Dec (iPhone, no sound): iPhones mute Web Audio while the ring/silent switch is on silent.
+       Ask for media playback (like a video's sound): the Audio Session API on current iOS, and on older iOS a
+       silent looping <audio> started by the same tap. Must run inside the tap that turns sound on. */
+    iosPlayback() {
+      try { if (navigator.audioSession) { navigator.audioSession.type = 'playback'; return; } } catch (e) {}
+      const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (!ios) return;
+      try {
+        if (!this.unlockEl) {
+          const a = document.createElement('audio');
+          a.setAttribute('playsinline', ''); a.setAttribute('x-webkit-airplay', 'deny'); a.loop = true; a.preload = 'auto';
+          a.src = 'data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
+          this.unlockEl = a;
+        }
+        const p = this.unlockEl.play(); if (p && p.catch) p.catch(() => {});
+      } catch (e) {}
+    },
     subscribe(f) { this.listeners.add(f); return () => this.listeners.delete(f); },
   });
+
+  // iPhone: sound stops when the phone locks or a call comes in; pick it up again on return or the next tap
+  const wakeAudio = () => { if (audio.enabled && audio.ac && audio.ac.state !== 'running') { try { audio.ac.resume(); } catch (e) {} } };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeAudio(); });
+  ['pointerdown', 'touchend'].forEach((ev) => document.addEventListener(ev, wakeAudio, { passive: true, capture: true }));
 
   /* Shared noise buffers so scenes don't each allocate seconds of audio */
   GAM.noiseBuffer = function (ac, kind, seconds) {
